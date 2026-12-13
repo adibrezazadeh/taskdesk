@@ -68,7 +68,16 @@ export function closeAtStart(): number {
   } catch (e) {
     console.log(`[approvals] Mac requests: ${(e as Error).message}`);
   }
-  const ids = new Set([...openLoginTaskIds(), ...openGrantTaskIds(), ...openSmsTaskIds(), ...openMacTaskIds()]);
+  // A store that throws (a grant that is not an object) is skipped. vault.json drops those entries itself; the
+  // website-login and Mac-guard files do not, and one of them must not stop the service at start.
+  const ids = new Set<string>();
+  for (const [what, list] of [['website logins', openLoginTaskIds], ['connectors', openGrantTaskIds], ['SMS codes', openSmsTaskIds], ['Mac guard', openMacTaskIds]] as const) {
+    try {
+      for (const id of list()) ids.add(id);
+    } catch (e) {
+      console.log(`[approvals] ${what}: ${(e as Error).message}`);
+    }
+  }
   for (const id of ids) {
     const t = getTask(id);
     const workflow = t?.workflow?.jobs?.some((j) => !j.paused);

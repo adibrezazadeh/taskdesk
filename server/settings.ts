@@ -173,11 +173,15 @@ export function getSettings(person: string | null = currentPerson()): Settings {
   const file = fileOf(person);
   let saved: Partial<Settings> = {};
   try {
-    saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Settings>;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // null, a list, a string or a number has no settings. An object is read even when a field has the wrong type.
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed as Partial<Settings>;
   } catch {
     // first start
   }
-  const name = (person && getPerson(person)?.name) || saved.name?.trim() || guessName();
+  // A name that is not a string (123, a list, an object, true) is ignored. The other fields stay.
+  const named = typeof saved.name === 'string' ? saved.name.trim() : '';
+  const name = (person && getPerson(person)?.name) || named || guessName();
   // The welcome tour's "How will you use Taskdesk?" is the Developer switch. Its step saves the switch here too
   // (routes/setup.ts); a person whose answer is only in onboarding.json (an older server, a move from the computer)
   // gets it from there, and the next save keeps it in this file.

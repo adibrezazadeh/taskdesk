@@ -246,13 +246,33 @@ export function onGrantChange(fn: (g: Grant) => void) {
   listeners.add(fn);
 }
 
+/** An object, not null, a list or a string. A hand edit can leave any of those in the file. */
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Accounts as the file holds them. A list (or anything else) is none: a new account must save as an object, or
+ *  JSON drops it. An entry that is not an object is skipped; the others stay. */
+function accountsFrom(v: unknown): Record<string, Account[]> {
+  if (!isObj(v)) return {};
+  const out: Record<string, Account[]> = {};
+  for (const [person, list] of Object.entries(v)) {
+    if (!Array.isArray(list)) continue;
+    out[person] = list.filter((a): a is Account => isObj(a));
+  }
+  return out;
+}
+
 function load(): Saved {
   if (saved) return saved;
   try {
     const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
-    const clients = v.clients && typeof v.clients === 'object' ? v.clients : undefined;
-    const asks = v.asks && typeof v.asks === 'object' ? v.asks : undefined;
-    saved = { accounts: v.accounts ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
+    // null has no fields; the throw is caught below and the file is set aside, as a file that does not parse is.
+    if (v == null) throw new Error('not an object');
+    const clients = v.clients && typeof v.clients === 'object' && !Array.isArray(v.clients) ? v.clients : undefined;
+    const asks = v.asks && typeof v.asks === 'object' && !Array.isArray(v.asks) ? v.asks : undefined;
+    // A grant that is not an object (null, a string) is skipped. One bad row must not stop the service or drop the rest.
+    saved = { accounts: accountsFrom(v.accounts), grants: Array.isArray(v.grants) ? v.grants.filter((g): g is Grant => isObj(g)) : [], ...(clients ? { clients } : {}), ...(asks ? { asks } : {}) };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
     saved = { accounts: {}, grants: [] };
@@ -262,7 +282,8 @@ function load(): Saved {
     if (!g.mode) g.mode = 'read';
     if (!Array.isArray(g.calls)) g.calls = [];
     // Calls from before connectors: a path and an HTTP status number; the phone reads tool + 'ok' | 'error'.
-    g.calls = g.calls.map((c) => {
+    // A call that is not an object is skipped, same as a grant.
+    g.calls = g.calls.filter((c): c is Call => isObj(c)).map((c) => {
       const old = c as unknown as { path?: string; status?: unknown };
       const status = typeof old.status === 'number' ? (old.status >= 200 && old.status < 300 ? 'ok' : 'error') : (c.status ?? 'ok');
       return { at: c.at, tool: c.tool ?? old.path ?? '?', status, ...(c.detail ? { detail: c.detail } : {}) } as Call;
