@@ -152,6 +152,7 @@ import { catalogEntries, hitWhere, searchSettings, settingsRows } from "./settin
 import { PRIVACY_URL, webSettingsSections } from "./settingstree.ts";
 import { BrowserNotify, WebPushRow, LinkWhere, NameField, ProfilePictureField, Settings, SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle, type SettingsId, type SettingsSection } from "./Settings.tsx";
 import { WebhooksPane } from "./Webhooks.tsx";
+import { appendStream, clearStream } from "./streamstore.ts";
 import { AgentBrowserPage, BrowserSitesPage } from "./AgentBrowser.tsx";
 import { watchDictationEdits } from "./dictlearn.ts";
 import { MemoryPage } from "./Memory.tsx";
@@ -473,19 +474,7 @@ export function App() {
     };
     pump();
   }, []);
-  // The agents' streamed text, per task. Kept in a ref: each delta of any working task re-rendered the whole app (the
-  // sidebar and the open chat), many times a second while agents wrote, and the desktop app stuttered. Only the open
-  // task's chat shows it, so only its deltas draw, at most once a frame (`showStream`).
-  const streams = useRef<Record<string, string>>({});
-  const [, setStreamFrame] = useState(0);
-  const streamFrame = useRef(0);
-  const showStream = useCallback((taskId: string) => {
-    if (taskId !== selectedRef.current || streamFrame.current) return;
-    streamFrame.current = requestAnimationFrame(() => {
-      streamFrame.current = 0;
-      setStreamFrame((n) => n + 1);
-    });
-  }, []);
+  // The agents' streamed text lives in web/streamstore.ts: only the open chat's stream bubble draws it.
   const [info, setInfo] = useState<Record<string, GitInfo>>({});
   const [creating, setCreating] = useState(false);
   const [newTaskProject, setNewTaskProject] = useState<string | null>(null);
@@ -2355,13 +2344,9 @@ export function App() {
         } else if (msg.type === "system") {
           setSys(msg.system);
         } else if (msg.type === "delta") {
-          streams.current = { ...streams.current, [msg.taskId]: (streams.current[msg.taskId] ?? "") + msg.text };
-          showStream(msg.taskId);
+          appendStream(msg.taskId, msg.text);
         } else if (msg.type === "delta-clear") {
-          if (streams.current[msg.taskId]) {
-            streams.current = { ...streams.current, [msg.taskId]: "" };
-            showStream(msg.taskId);
-          }
+          clearStream(msg.taskId);
         } else if (msg.type === "ui") {
           // The agent drives the window like the person (server tool "ui"), but only the agent of the open task:
           // another task's agent never takes the person to its task (that felt like a jump to a random task).
@@ -6412,7 +6397,6 @@ export function App() {
       events={events[task.id]}
       loadError={evErrors[task.id]}
       onRetryLoad={() => loadEvents(task.id, true, true)}
-      stream={streams.current[task.id] ?? ""}
       info={info[task.id] ?? null}
       panelOpen={detailsShown}
       composerRef={composerRef}
